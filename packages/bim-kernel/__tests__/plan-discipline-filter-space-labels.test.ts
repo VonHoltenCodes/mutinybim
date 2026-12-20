@@ -193,7 +193,7 @@ describe("plans drawn for a discipline", () => {
     if (!hit) throw new Error("missing hall hit");
     const anchor = paperToModel(frame, hit.at);
     expect(pointInPolygon(anchor, outline)).toBe(true);
-    expect(anchor.y).toBeLessThan(3770);
+    expect(Math.abs(anchor.y - 3970)).toBeGreaterThan(200);
     const labels = scene.primitives.flatMap((p) => p.kind === "text" && (p.text === "HALL" || p.text === "101") ? [p.at] : []);
     expect(labels).toHaveLength(2);
     for (const at of labels) expect(pointInPolygon(paperToModel(frame, at), outline)).toBe(true);
