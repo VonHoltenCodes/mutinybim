@@ -800,12 +800,21 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     }
 
     // 2. Seeding & stockpile zones
+    const seeding = new Map<string, string>();
     for (const z of zones) {
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
       if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.escSeedingZone)) {
         const vals = (z.values ?? {}) as Record<string, unknown>;
-        const code = String(vals[SITE_LAYOUT_PARAM.escMeasureCode] ?? "TS");
+        const kind = vals[SITE_LAYOUT_PARAM.seedingType];
+        const [usual, label] =
+          kind === "permanent_seeding"
+            ? ["PS", `Permanent Seeding (${esc.permanentSeedingAcres.toFixed(2)} ac)`]
+            : kind === "mulching" || kind === "erosion_matting"
+              ? ["MU", `Mulching / Matting (${esc.mulchingAcres.toFixed(2)} ac)`]
+              : ["TS", `Temporary Seeding (${esc.temporarySeedingAcres.toFixed(2)} ac)`];
+        const code = String(vals[SITE_LAYOUT_PARAM.escMeasureCode] ?? usual);
+        seeding.set(code, label!);
         drawClosedPoly(prims, ctx, outline, { pen: "thin", color: "#15803d", dash: [1.5, 1.0], fill: "#dcfce7", grey: 0.94 });
         const b = polyBounds(outline);
         const c = ctx.toPaper({ x: b.cx, y: b.cy });
@@ -818,7 +827,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         const b = polyBounds(outline);
         const c = ctx.toPaper({ x: b.cx, y: b.cy });
         if (insideWindow(c, ctx.window, 2)) {
-          prims.push({ kind: "text", at: c, text: `TS — TOPSOIL (${esc.stockpileVolumeCy.toFixed(1)} CY)`, size: 1.45, anchor: "middle", bold: true, color: "#92400e", mask: true });
+          prims.push({ kind: "text", at: c, text: `TS-SP — TOPSOIL (${esc.stockpileVolumeCy.toFixed(1)} CY)`, size: 1.45, anchor: "middle", bold: true, color: "#92400e", mask: true });
         }
       }
     }
@@ -949,7 +958,8 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
         { code: "DD", label: `Diversion Dike (${Math.round(esc.diversionDikeLf)} LF)`, color: CIVIL_INK.diversionDike },
         { code: "CE", label: `Construction Entrance (${esc.constructionEntrancesEa} EA)`, color: CIVIL_INK.constructionEntrance },
         { code: "IP", label: `Inlet Protection (${esc.inletProtectionsEa} EA)`, color: CIVIL_INK.inletProtection },
-        { code: "TS", label: `Topsoil Stockpile (${esc.stockpileVolumeCy.toFixed(1)} CY)`, color: CIVIL_INK.stockpile },
+        { code: "TS-SP", label: `Topsoil Stockpile (${esc.stockpileVolumeCy.toFixed(1)} CY)`, color: CIVIL_INK.stockpile },
+        ...[...seeding].map(([code, label]) => ({ code, label, color: "#15803d", dash: [1.5, 1.0] })),
       ]);
     }
     return;
