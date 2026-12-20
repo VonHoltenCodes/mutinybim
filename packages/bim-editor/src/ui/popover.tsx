@@ -7,14 +7,19 @@ import { cn } from "./cn"
 import { usePortalContainer, useResolvedOverlayCollision } from "./overlay-boundary"
 
 /** The trigger's id. A popover is announced as a dialog, so it takes its trigger's name unless it is given one. */
-const TriggerId = React.createContext<string | undefined>(undefined)
+const TriggerId = React.createContext<{
+  id: string
+  setOverride: (id: string | undefined) => void
+} | null>(null)
 
 function Popover({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  const triggerId = React.useId()
+  const fallback = React.useId()
+  const [override, setOverride] = React.useState<string>()
+  const trigger = React.useMemo(() => ({ id: override ?? fallback, setOverride }), [fallback, override])
   return (
-    <TriggerId.Provider value={triggerId}>
+    <TriggerId.Provider value={trigger}>
       <PopoverPrimitive.Root data-slot="popover" {...props} />
     </TriggerId.Provider>
   )
@@ -23,8 +28,19 @@ function Popover({
 function PopoverTrigger({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  const triggerId = React.useContext(TriggerId)
-  return <PopoverPrimitive.Trigger id={triggerId} data-slot="popover-trigger" {...props} />
+  const trigger = React.useContext(TriggerId)
+  // Radix gives a slotted button's own id precedence. Preserve it for form
+  // labels and point the dialog at that same id, including for a date field.
+  const child = props.children
+  const childId = props.asChild && React.isValidElement<{ id?: string }>(child) ? child.props.id : undefined
+  const explicit = childId ?? props.id
+  const setOverride = trigger?.setOverride
+  React.useLayoutEffect(() => {
+    if (!explicit || !setOverride) return
+    setOverride(explicit)
+    return () => setOverride(undefined)
+  }, [explicit, setOverride])
+  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} id={explicit ?? trigger?.id} />
 }
 
 function PopoverContent({
@@ -40,7 +56,7 @@ function PopoverContent({
     typeof collisionPadding === "number" ? collisionPadding : undefined,
   )
   const container = usePortalContainer()
-  const triggerId = React.useContext(TriggerId)
+  const triggerId = React.useContext(TriggerId)?.id
   return (
     <PopoverPrimitive.Portal container={container}>
       <PopoverPrimitive.Content

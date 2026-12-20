@@ -41,3 +41,30 @@ test('a popover takes its trigger\'s name unless it has its own', () => {
   fireEvent.click(screen.getByText('Handle'))
   expect(screen.getByRole('dialog', { name: 'Edit width' })).toBeInTheDocument()
 })
+
+test('a popover names a date picker from the existing id of its slotted button', () => {
+  render(
+    <Popover>
+      <PopoverTrigger asChild><Button id="issue-date" aria-label="Issue date">Pick a date</Button></PopoverTrigger>
+      <PopoverContent>Calendar</PopoverContent>
+    </Popover>,
+  )
+  const button = screen.getByRole('button', { name: 'Issue date' })
+  fireEvent.click(button)
+  expect(button).toHaveAttribute('id', 'issue-date')
+  expect(screen.getByRole('dialog', { name: 'Issue date' })).toHaveAttribute('aria-labelledby', button.id)
+})
+
+test('a popover keeps an explicit trigger id and respects an explicit content label', () => {
+  render(
+    <>
+      <span id="title">Widths</span>
+      <Popover>
+        <PopoverTrigger id="resize">Resize</PopoverTrigger>
+        <PopoverContent aria-labelledby="title">Width</PopoverContent>
+      </Popover>
+    </>,
+  )
+  fireEvent.click(screen.getByText('Resize'))
+  expect(screen.getByRole('dialog', { name: 'Widths' })).toHaveAttribute('aria-labelledby', 'title')
+})
