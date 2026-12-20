@@ -6,16 +6,25 @@ import { Popover as PopoverPrimitive } from "radix-ui"
 import { cn } from "./cn"
 import { usePortalContainer, useResolvedOverlayCollision } from "./overlay-boundary"
 
+/** The trigger's id. A popover is announced as a dialog, so it takes its trigger's name unless it is given one. */
+const TriggerId = React.createContext<string | undefined>(undefined)
+
 function Popover({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  const triggerId = React.useId()
+  return (
+    <TriggerId.Provider value={triggerId}>
+      <PopoverPrimitive.Root data-slot="popover" {...props} />
+    </TriggerId.Provider>
+  )
 }
 
 function PopoverTrigger({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
+  const triggerId = React.useContext(TriggerId)
+  return <PopoverPrimitive.Trigger id={triggerId} data-slot="popover-trigger" {...props} />
 }
 
 function PopoverContent({
@@ -31,10 +40,12 @@ function PopoverContent({
     typeof collisionPadding === "number" ? collisionPadding : undefined,
   )
   const container = usePortalContainer()
+  const triggerId = React.useContext(TriggerId)
   return (
     <PopoverPrimitive.Portal container={container}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
+        aria-labelledby={props["aria-label"] ? undefined : triggerId}
         align={align}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding ?? overlay.collisionPadding}
