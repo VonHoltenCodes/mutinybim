@@ -11,16 +11,6 @@ import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 type Of<K extends Primitive["kind"]> = Extract<Primitive, { kind: K }>;
 const TEXT_MIN = 4.5;
 
-/** Background labels that land on a dark fill and still miss 4.5:1. Remove a line when its sheet is fixed; never add one. */
-const KNOWN_WEAK = [
-  'sheet-g903-variant-source "F3-5" #666666 on #a5a5a5',
-  'sheet-m211 "L-1" #666666 on #cecece',
-  'sheet-m211 "L-2" #666666 on #cecece',
-  'sheet-m211 "OA-1" #666666 on #cecece',
-  'sheet-m302 "PROJECT ACCESS" #666666 on #9caddb',
-  'sheet-m302 "PROJECT ACCESS" #666666 on #d1e2c4',
-];
-
 const greyHex = (g: number) => `#${Math.round(g * 255).toString(16).padStart(2, "0").repeat(3)}`;
 const textInk = (p: Of<"text">) => (p.href ? "#1d4ed8" : p.tone && p.tone !== "ink" ? greyHex(TEXT_TONE_GREY[p.tone]) : (p.color ?? "#000000"));
 const fillInk = (p: Of<"fill">) => p.color ?? greyHex(fillGrey(p.grey, p.tone));
@@ -102,12 +92,22 @@ describe("Showcase sheets", () => {
 
   it("prints text at 4.5:1 or better on whatever is under it", () => {
     expect(sheets.length).toBeGreaterThan(100);
-    expect([...new Set(weak)].sort()).toEqual(KNOWN_WEAK);
+    expect([...new Set(weak)].sort()).toEqual([]);
   });
 
   it("uses no colour in a key that the drawing doesn't", () => {
     expect(keys).toBeGreaterThan(3);
     expect(orphans).toEqual([]);
+  });
+
+  it("gives each erosion measure its own code in the key", () => {
+    const sheet = sheets.find((e) => e.kind === "sheet" && e.number === "C-103")!;
+    const { primitives } = buildSheetSceneFor(model, sheet.id, { projectName: "Showcase" });
+    const texts = primitives.filter((p): p is Of<"text"> => p.kind === "text");
+    const title = texts.find((p) => p.text === "E&SC BMP LEGEND")!;
+    const codes = texts.filter((p) => p.mask && Math.abs(p.at.x - title.at.x - 5.5) < 0.01 && p.at.y > title.at.y && p.at.y < title.at.y + 40).map((p) => p.text);
+    expect(codes).toEqual(expect.arrayContaining(["TS-SP", "TS"]));
+    expect(new Set(codes).size).toBe(codes.length);
   });
 
   it("notices weak text and an orphan key colour", () => {
