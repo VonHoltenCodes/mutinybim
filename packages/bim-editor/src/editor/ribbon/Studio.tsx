@@ -124,7 +124,7 @@ export const ToolDock = memo(function ToolDock({ tabs, value, onValueChange, qui
         {trades.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className={modeClass} aria-label="Disciplines" aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'}>
+              <Button variant="ghost" className={modeClass} aria-label={trade ? `${trade.label}, trades` : 'Trades'} aria-pressed={!libraryOpen && !!trade} title={trade?.label ?? 'Disciplines'}>
                 <Layers className="size-5" />
                 <span className="max-w-full truncate max-sm:hidden">{trade?.label ?? 'Trades'}</span>
               </Button>
