@@ -1006,6 +1006,10 @@ export class ModelViewer3D {
   async removeReference(id: string): Promise<void> {
     const ref = this.references.get(id);
     if (!ref) return;
+    if (this.selected?.source === "reference" && this.selected.referenceId === id) {
+      this.clearReferencePick();
+      this.selected = null;
+    }
     this.references.delete(id);
     void this.queueReplaced();
     this.setMarkers(id, []);
@@ -1032,6 +1036,7 @@ export class ModelViewer3D {
     const entry = this.references.get(id);
     if (!entry) return false;
     placeReference(entry.model.object, ifcPlacement, entry.toIfc);
+    this.syncReferencePick(entry);
     this.referencesBoxCache = null;
     this.gameWalk?.invalidateColliders();
     await this.fragments.update(true);
@@ -1064,6 +1069,7 @@ export class ModelViewer3D {
       this.referencesBoxCache = null;
       void this.refreshOrbitFallback();
     }
+    if (ref) this.syncReferencePick(ref);
     const marks = this.markers.get(id);
     if (marks) marks.group.visible = visible;
   }
@@ -1127,31 +1133,56 @@ export class ModelViewer3D {
     }
     const pick = this.selected;
     if (pick?.source === "reference" && pick.referenceId === id) {
-      await this.outlineReferencePick(model, pick.localId);
+      await this.outlineReferencePick(entry, pick.localId);
     }
   }
 
   /** Outlines a picked object of a linked model. At full strength it shows in a faded model; its colors stay its own. */
-  private async outlineReferencePick(model: LoadedEntry["model"], localId: number): Promise<void> {
+  private async outlineReferencePick(entry: LoadedEntry, localId: number): Promise<void> {
+    const { model } = entry;
     await model.setOpacity([localId], 1);
     const meshes = (await model.getItemsGeometry([localId])).flat();
     const pick = this.selected;
-    if (pick?.source !== "reference" || pick.localId !== localId) return;
+    if (this.disposed || pick?.source !== "reference" || pick.localId !== localId || this.references.get(pick.referenceId) !== entry) return;
     this.clearReferencePick();
-    model.object.updateWorldMatrix(true, false);
     for (const { positions, indices, transform } of meshes) {
       if (!positions || !indices) continue;
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
       geometry.setIndex(Array.from(indices));
       const outline = outlineOf(geometry, this.palette.selected);
-      outline.applyMatrix4(new THREE.Matrix4().multiplyMatrices(model.object.matrixWorld, transform));
+      outline.applyMatrix4(transform);
       this.referencePickRoot.add(outline);
     }
+    await this.refreshReferencePick(entry);
+  }
+
+  /** Keep the overlay in the link's local coordinates as its placement and visibility change. */
+  private syncReferencePick(entry: LoadedEntry): void {
+    const pick = this.selected;
+    if (pick?.source !== "reference" || this.references.get(pick.referenceId) !== entry) return;
+    const root = this.referencePickRoot;
+    entry.model.object.updateWorldMatrix(true, false);
+    root.matrixAutoUpdate = false;
+    root.matrix.copy(entry.model.object.matrixWorld);
+    root.matrixWorldNeedsUpdate = true;
+    root.visible = entry.model.object.visible && this.pickedItemVisible;
     this.renderDirty = true;
   }
 
+  private pickedItemVisible = false;
+  private async refreshReferencePick(entry: LoadedEntry): Promise<void> {
+    const pick = this.selected;
+    if (pick?.source !== "reference" || this.references.get(pick.referenceId) !== entry) return;
+    const [visible] = await entry.model.getVisible([pick.localId]);
+    if (this.disposed || this.selected !== pick || this.references.get(pick.referenceId) !== entry) return;
+    this.pickedItemVisible = visible === true;
+    this.syncReferencePick(entry);
+  }
+
   private clearReferencePick(): void {
+    this.pickedItemVisible = false;
+    this.referencePickRoot.visible = false;
     for (const child of [...this.referencePickRoot.children]) {
       this.referencePickRoot.remove(child);
       disposeObject(child);
@@ -1242,6 +1273,7 @@ export class ModelViewer3D {
     if (toneHiddenIds.length > 0) await model.setVisible(toneHiddenIds, false);
     if (entry.replacedIds?.length) await model.setVisible(entry.replacedIds, false);
     if (withPlanCategories && this.mode === "plan") await this.planCategoriesOf(entry, false);
+    else await this.refreshReferencePick(entry);
   }
 
   /**
@@ -3019,6 +3051,7 @@ export class ModelViewer3D {
     // Back in 3D, slabs return, but not the ones the view hides by category or the model has converted.
     if (visible && entry.toneHiddenIds.length > 0) await entry.model.setVisible(entry.toneHiddenIds, false);
     if (visible && entry.replacedIds?.length) await entry.model.setVisible(entry.replacedIds, false);
+    await this.refreshReferencePick(entry);
   }
 
   getMode(): ViewMode {
@@ -4754,7 +4787,7 @@ export class ModelViewer3D {
         }
       }
     }
-    // Draw selection uniformly as a outline on `selectedRoot`, never a tint,
+    // Draw selection uniformly as an outline on `selectedRoot`, never a tint,
     // so every element (individual, batched wall, or instanced) keeps its real PBR material
     // visible live while editing materials/UVs, and deselection never strips `materialId`.
     const nextSelectedId = pick?.source === "native" ? pick.elementId : null;

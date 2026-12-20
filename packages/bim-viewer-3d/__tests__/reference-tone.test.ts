@@ -159,6 +159,7 @@ function fakeModel(categoryIds: Record<string, number[]> = {}) {
     highlight: async (ids: number[] | undefined, m: { opacity: number; color: THREE.Color; customId?: string }) => void calls.push(["highlight", ids, { opacity: m.opacity, color: m.color.getHex(), customId: m.customId }]),
     setOpacity: async (ids: number[] | undefined, o: number) => void calls.push(["setOpacity", ids, o]),
     getItemsGeometry: async () => [[{ transform: new THREE.Matrix4(), positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), indices: new Uint16Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]) }]],
+    getVisible: async () => [true],
     setVisible: async (ids: number[] | undefined, v: boolean) => void calls.push(["setVisible", ids, v]),
     resetVisible: async () => void calls.push(["resetVisible"]),
     getItemsOfCategories: async (res: RegExp[]) => {
@@ -172,6 +173,9 @@ function fakeModel(categoryIds: Record<string, number[]> = {}) {
 }
 
 interface ViewerInternals {
+  setReferencePlacement: ModelViewer3D["setReferencePlacement"];
+  setReferenceVisible: ModelViewer3D["setReferenceVisible"];
+  referencePickRoot: THREE.Group;
   addReference: ModelViewer3D["addReference"];
   setReferenceTone: ModelViewer3D["setReferenceTone"];
   select: ModelViewer3D["select"];
@@ -181,9 +185,10 @@ interface ViewerInternals {
 /** The real viewer methods over fake Fragments models (the WebGL renderer is not needed for tone, selection or pick order). */
 function viewerWith(entries: Record<string, ReturnType<typeof fakeModel>["model"]>): ViewerInternals {
   const viewer: object = Object.create(ModelViewer3D.prototype);
-  const references = new Map(Object.entries(entries).map(([id, model]) => [id, { model, info: { id, label: id, discipline: "architecture", loadMs: 0, levels: [] }, hiddenIds: [], toneHiddenIds: [], categoryIds: new Map() }]));
+  const references = new Map(Object.entries(entries).map(([id, model]) => [id, { model, info: { id, label: id, discipline: "architecture", loadMs: 0, levels: [] }, toIfc: new THREE.Matrix4(), hiddenIds: [], toneHiddenIds: [], categoryIds: new Map() }]));
   Object.assign(viewer, {
     references,
+    invalidateShadows: jest.fn(),
     referenceTones: new Map(),
     sessionHiddenReferences: new Set(),
     markers: new Map(),
@@ -255,6 +260,43 @@ describe("the viewer applies the tone to the linked model", () => {
     await viewer.select(null);
     expect(picked.children).toHaveLength(0);
     expect(base.opacity).toBeCloseTo(0.7);
+  });
+
+  it("keeps the selected outline with its link when hidden, moved and shown", async () => {
+    const { model } = fakeModel();
+    const viewer = viewerWith({ arch: model });
+    await viewer.select({ source: "reference", referenceId: "arch", localId: 7, point: new THREE.Vector3() });
+    const root = viewer.referencePickRoot;
+    expect(root.visible).toBe(true);
+    viewer.setReferenceVisible("arch", false);
+    expect(root.visible).toBe(false);
+    await viewer.setReferencePlacement("arch", [[1, 0, 0, 3], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]);
+    viewer.setReferenceVisible("arch", true);
+    expect(root.visible).toBe(true);
+    expect(root.children[0]!.getWorldPosition(new THREE.Vector3()).x).toBeCloseTo(3);
+    model.getVisible = async () => [false];
+    await viewer.setReferenceTone("arch", tone3d("halftone"));
+    expect(root.visible).toBe(false);
+  });
+
+  it("ignores delayed geometry from a different link with the same local id", async () => {
+    const a = fakeModel().model;
+    const b = fakeModel().model;
+    const viewer = viewerWith({ first: a, second: b });
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    const load = a.getItemsGeometry;
+    let started!: () => void;
+    const loading = new Promise<void>((resolve) => { started = resolve; });
+    a.getItemsGeometry = async () => { started(); await delayed; return load(); };
+    const first = viewer.select({ source: "reference", referenceId: "first", localId: 7, point: new THREE.Vector3() });
+    await loading;
+    await viewer.select({ source: "reference", referenceId: "second", localId: 7, point: new THREE.Vector3() });
+    const current = viewer.referencePickRoot.children[0]!;
+    expect(current).toBeDefined();
+    release();
+    await first;
+    expect(viewer.referencePickRoot.children[0]).toBe(current);
   });
 
   it("a hidden category is switched off and stays off", async () => {
