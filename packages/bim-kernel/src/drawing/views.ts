@@ -2461,7 +2461,12 @@ function clearSpaceLabelAnchor(model: ModelState, view: ViewElement, space: Spac
   const filled = cover.filled(room, room);
   const avoid = [...filled, ...cover.taken(room)];
   const step = size * paperScale;
-  const corners = (b: ModelBox): Vec2[] => [b.min, b.max, { x: b.min.x, y: b.max.y }, { x: b.max.x, y: b.min.y }];
+  // Four inside corners can still straddle a narrow notch. Check that no
+  // outline segment enters the label box, starting from an interior anchor.
+  const edges = ring.map((a, i) => {
+    const b = ring[(i + 1) % ring.length]!;
+    return { a, b, bounds: boundsOfPoints([a, b]) };
+  });
   const within = (q: Vec2) => q.x >= room.min.x && q.x <= room.max.x && q.y >= room.min.y && q.y <= room.max.y;
   const coveredArea = (box: ModelBox) => {
     let area = 0;
@@ -2478,10 +2483,11 @@ function clearSpaceLabelAnchor(model: ModelState, view: ViewElement, space: Spac
     const at = { x: center.x + s.x * step, y: center.y + s.y * step };
     if (!within(at)) continue;
     const box = boxAt(at);
-    if (!corners(box).every((q) => within(q) && pointInPoly2D(q, ring))) {
+    if (!pointInPoly2D(at, ring)) continue;
+    if (!within(box.min) || !within(box.max) || edges.some(({ a, b, bounds }) => boxesMeet(box, bounds) && clipSegment(a, b, box.min, box.max))) {
       if (least || visible) continue;
       const area = coveredArea(box);
-      if (area < squeezed.area * 0.999 && pointInPoly2D(at, ring)) squeezed = { at, area };
+      if (area < squeezed.area * 0.999 && distanceToOutline(at, ring) > 1e-6) squeezed = { at, area };
       continue;
     }
     if (!avoid.some((b) => boxesMeet(box, b))) return at;
