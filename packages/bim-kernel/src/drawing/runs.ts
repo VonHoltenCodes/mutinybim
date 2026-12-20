@@ -687,6 +687,14 @@ function runLabelHalfExtents(text: string, size: number, scaleMmPerPaperMm: numb
 function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, opposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex, names?: PartLabelIndex): { at: Vec2; size: number } {
   const { x: halfW, y: halfH } = runLabelHalfExtents(text, sizeMm, scaleMmPerPaperMm);
   const boxAt = (c: Vec2, k = 1): PartLabelBox => ({ min: { x: c.x - halfW * k, y: c.y - halfH * k }, max: { x: c.x + halfW * k, y: c.y + halfH * k } });
+  // Run text sits on the baseline. Its white mask reaches a full cap
+  // height plus the SVG/PDF padding above that line, not half a line.
+  const masksName = (c: Vec2, size = sizeMm) => {
+    if (!names) return false;
+    const b = boxAt(c, size / sizeMm);
+    const top = c.y + (size + Math.max(0.32, size * 0.16)) * scaleMmPerPaperMm;
+    return names.overlaps({ min: b.min, max: { x: b.max.x, y: top } });
+  };
   const step = Math.max(halfH * 2.2, 4.0 * scaleMmPerPaperMm);
   const candidates: Vec2[] = [
     base,
@@ -701,7 +709,7 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
   let fallback: Vec2 | undefined;
   for (const c of candidates) {
     const b = boxAt(c);
-    if (!taken.overlaps(b)) {
+    if (!taken.overlaps(b) && !masksName(c)) {
       if (codes?.overlaps(b)) {
         fallback ??= c;
         continue;
@@ -715,18 +723,18 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
   if (opposite) {
     const box = boxAt(opposite);
     const inside = !clip || (box.min.x >= clip.min.x && box.max.x <= clip.max.x && box.min.y >= clip.min.y && box.max.y <= clip.max.y);
-    if (inside && !taken.overlaps(box) && !codes?.overlaps(box)) {
+    if (inside && !taken.overlaps(box) && !codes?.overlaps(box) && !masksName(opposite)) {
       taken.add(box);
       return { at: opposite, size: sizeMm };
     }
   }
   // Crowded on both sides: rather than print across a room's name, go one step further out.
-  if (!fallback && names?.overlaps(boxAt(base))) {
+  if (!fallback && masksName(base)) {
     for (const [dx, dy] of [[1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2], [1, 2], [-1, 2], [1, -2], [-1, -2]] as const) {
       const c = { x: base.x + dx * halfW * 1.2, y: base.y + dy * step };
       const box = boxAt(c);
       if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
-      if (taken.overlaps(box) || codes?.overlaps(box)) continue;
+      if (taken.overlaps(box) || codes?.overlaps(box) || masksName(c)) continue;
       taken.add(box);
       return { at: c, size: sizeMm };
     }
@@ -746,7 +754,7 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
         const c = { x, y: base.y };
         const box = boxAt(c, trial / sizeMm);
         if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
-        if (codes.overlaps(box)) continue;
+        if (codes.overlaps(box) || masksName(c, trial)) continue;
         const area = score(box);
         if (area < least - 1e-6) {
           least = area;

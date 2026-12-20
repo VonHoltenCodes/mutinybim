@@ -101,6 +101,21 @@ describe("room names on the Showcase plans", () => {
     const { primitives } = buildSheetSceneFor(model, "sheet-m302", { projectName: "Showcase" });
     const labels = primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
     expect(labels).toEqual(expect.arrayContaining(['12"Ø FLEX', "53.3 Btu/h·ft²"]));
+    // The PDF and SVG knockout extends above the cap. A clean Print Proof
+    // alone did not catch that white margin cutting off room number 105.
+    const text = primitives.filter((p): p is Of<"text"> => p.kind === "text");
+    const rooms = text.filter((p) => p.text === "105");
+    const masks = text.filter((p) => p.mask && p.text === '12"Ø FLEX');
+    expect(rooms.length).toBeGreaterThan(0);
+    expect(masks.length).toBeGreaterThan(0);
+    for (const room of rooms) {
+      for (const mask of masks) {
+        const dx = Math.abs(mask.at.x - room.at.x);
+        const halfWidth = (paperTextWidth(room.text, room.size) + paperTextWidth(mask.text, mask.size)) / 2;
+        if (dx >= halfWidth || mask.at.y <= room.at.y) continue;
+        expect(mask.at.y - mask.size - Math.max(0.32, mask.size * 0.16)).toBeGreaterThanOrEqual(room.at.y);
+      }
+    }
     const proof = sheetProof(model, "sheet-m302", { projectName: "Showcase" });
     expect(proof.findings.filter((finding) => finding.kind === "collision")).toEqual([]);
   });
