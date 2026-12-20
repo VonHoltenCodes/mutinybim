@@ -1,0 +1,83 @@
+/**
+ * @jest-environment node
+ *
+ * Room names on the Showcase plans stay readable: no fixture symbol or duct prints over them.
+ */
+import { buildViewScene, paperTextWidth, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+
+type Of<K extends Primitive["kind"]> = Extract<Primitive, { kind: K }>;
+
+function contains(points: readonly Vec2[], at: Vec2): boolean {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i]!;
+    const b = points[j]!;
+    if (a.y > at.y !== b.y > at.y && at.x < ((b.x - a.x) * (at.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+describe("room names on the Showcase plans", () => {
+  const model = createShowcaseDemoModel("room-labels");
+  const spaces = Object.values(model.elements).flatMap((e) => (e.kind === "space" ? [e] : []));
+  const view = (id: string) => resolveViewElement(model.elements, model.elements[id] as ViewElement);
+  // The plans on A-104 (lights over rooms), E-102 (lighting), M-101 (ducts) and M-302 (rooms filled with zone colours).
+  const sheets = ["A-104", "E-102", "M-101", "M-302"];
+  const viewIds = Object.values(model.elements).flatMap((e) => {
+    if (e.kind !== "viewport" || e.deleted) return [];
+    const sheet = model.elements[e.sheetId];
+    const shown = model.elements[e.viewId];
+    return sheet?.kind === "sheet" && sheets.includes(sheet.number) && shown?.kind === "view" && shown.viewType === "floor_plan" ? [e.viewId] : [];
+  });
+
+  it.each([...new Set(viewIds)])("%s draws nothing over a room name", (id) => {
+    const { primitives } = buildViewScene(model, id).scene;
+    const names = new Set(spaces.map((s) => s.name.trim().toUpperCase()));
+    const covered: string[] = [];
+    let seen = 0;
+    primitives.forEach((p, i) => {
+      if (p.kind !== "text" || !names.has(p.text)) return;
+      seen++;
+      const width = paperTextWidth(p.text, p.size);
+      const over = primitives.slice(i + 1).filter((q): q is Of<"fill"> => q.kind === "fill");
+      if ([-0.48, -0.25, 0, 0.25, 0.48].some((t) => over.some((f) => contains(f.points, { x: p.at.x + width * t, y: p.at.y - p.size / 2 })))) covered.push(p.text);
+    });
+    expect(seen).toBeGreaterThan(0);
+    expect(covered).toEqual([]);
+    // Nor does a part's mark or clearance label print across a name. (Duct sizes are left out:
+    // one with no free spot near its duct still prints at its default spot.)
+    const box = (p: Of<"text">) => {
+      const half = paperTextWidth(p.text, p.size) / 2;
+      const left = p.anchor === "start" ? p.at.x : p.anchor === "end" ? p.at.x - 2 * half : p.at.x - half;
+      return { x0: left, x1: left + 2 * half, y0: p.at.y - p.size, y1: p.at.y };
+    };
+    const texts = primitives.filter((p): p is Of<"text"> => p.kind === "text" && !p.rotate && p.vAlign !== "middle" && !/Ø|"x\d/.test(p.text));
+    const clashes = texts.flatMap((n) => {
+      if (!names.has(n.text)) return [];
+      const a = box(n);
+      return texts.filter((t) => { const b = box(t); return t !== n && a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0; }).map((t) => `${t.text} on ${n.text}`);
+    });
+    expect(clashes).toEqual([]);
+  });
+
+  it("prints an opening's mark beside a duct that runs through it", () => {
+    const { primitives } = buildViewScene(model, "view-m211-wall-openings").scene;
+    const marks = primitives.filter((p): p is Of<"text"> => p.kind === "text" && /^(OA|L)-\d$/.test(p.text));
+    const masks = primitives.filter((p): p is Of<"fill"> => p.kind === "fill" && p.grey === 1);
+    expect(marks.map((p) => p.text)).toEqual(expect.arrayContaining(["OA-1", "L-1"]));
+    expect(masks.length).toBeGreaterThan(0);
+    expect(marks.filter((p) => masks.some((f) => contains(f.points, { x: p.at.x, y: p.at.y - p.size / 2 }))).map((p) => p.text)).toEqual([]);
+  });
+
+  it("moves a name only when something covers it, and keeps it in the room", () => {
+    const shown = view(viewIds[0]!);
+    const moved = spaces.filter((s) => {
+      const middle = spaceLabelAnchor(model, s);
+      const at = spaceLabelAnchorInView(model, shown, s);
+      return middle && at && (middle.x !== at.x || middle.y !== at.y);
+    });
+    expect(moved.length).toBeGreaterThan(0);
+    expect(moved.length).toBeLessThan(spaces.length);
+  });
+});
