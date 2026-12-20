@@ -1,7 +1,7 @@
 'use client'
 
 import { TooltipHint } from '../../ui/tooltip'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { ScrollStrip } from '@permitzip/bim-ui'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../../ui/dropdown-menu'
 import { Box, Check, ChevronDown, FileText, LayoutDashboard, PanelsTopLeft, Scan, X } from 'lucide-react'
@@ -32,6 +32,15 @@ export function DocumentTabBar({
   const activeKey = openItemKey(active)
   const current = tabs.find(tab => sameOpen(tab.item, active))
   const activeRef = useRef<HTMLDivElement | null>(null)
+  const activeButton = useRef<HTMLButtonElement | null>(null)
+  const restoreFocus = useRef(false)
+  // A keyboard close removes the focused button, even for a background document.
+  // Wait for the parent to choose the remaining document before restoring focus.
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return
+    restoreFocus.current = false
+    activeButton.current?.focus()
+  }, [tabs.length])
   useEffect(() => {
     const node = activeRef.current
     if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -55,6 +64,7 @@ export function DocumentTabBar({
               <TooltipHint text={tab.title}>
                 <Button
                   type="button"
+                  ref={on ? activeButton : undefined}
                   aria-current={on ? 'page' : undefined}
                   variant="ghost"
                   size="sm"
@@ -68,7 +78,17 @@ export function DocumentTabBar({
                 </Button>
               </TooltipHint>
               {tabs.length > 1 ? (
-                <Button type="button" variant="ghost" size="icon-sm" className="mr-0.5 size-6 shrink-0" aria-label={`Close ${tab.title}`} onClick={() => onClose(tab.item)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="mr-0.5 size-6 shrink-0"
+                  aria-label={`Close ${tab.title}`}
+                  onClick={(event) => {
+                    restoreFocus.current = event.detail === 0
+                    onClose(tab.item)
+                  }}
+                >
                   <X />
                 </Button>
               ) : null}
