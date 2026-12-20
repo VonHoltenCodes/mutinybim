@@ -1649,8 +1649,12 @@ function drawPlan(
       case "ceiling":
         // Looking up: a ceiling draws in a ceiling plan only (a floor plan's cut is below it).
         if (ceiling) drawCeilingOnPlan(p, el, look.lineWeights.projection ?? "medium", tone, model, tagsShown && !taggedHere.has(el.id));
+        else if (body && !fillsFaces(display.style)) bodies.pop();
         break;
       default:
+        // Nothing draws for this kind (insulation between rafters), so in a line drawing it must not hide
+        // what does: ducts below it lost their outlines. A shaded plan still paints its faces.
+        if (body && !fillsFaces(display.style)) bodies.pop();
         break;
     }
   }

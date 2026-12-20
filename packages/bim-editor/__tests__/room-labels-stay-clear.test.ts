@@ -87,6 +87,13 @@ describe("room names on the Showcase plans", () => {
       expect(picks.some((m) => m.text === p.text && p.at.x > m.box.min.x && p.at.x < m.box.max.x && p.at.y > m.box.min.y && p.at.y <= m.box.max.y + 0.01)).toBe(true);
   });
 
+  it("keeps the duct outlines under insulation the plan does not draw", () => {
+    const { "east-bay-insulation": insulation, ...rest } = model.elements;
+    expect(insulation?.kind).toBe("architecture.rafter_insulation");
+    const lines = (m: typeof model) => buildViewScene(m, "view-mech-l1").scene.primitives.filter((p) => p.kind === "line").length;
+    expect(lines(model)).toBe(lines({ ...model, elements: rest }));
+  });
+
   it("moves a name only when something covers it, and keeps it in the room", () => {
     const shown = view(viewIds[0]!);
     const moved = spaces.filter((s) => {
