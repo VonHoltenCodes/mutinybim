@@ -1,5 +1,8 @@
 import { paperTextWidth } from "../annotation/annotations";
-import { pointInPolygon } from "./polygon-clip";
+import { clipSegment } from "../reference";
+import { estimatedTextBox } from "./printed-text";
+import { PartLabelIndex } from "./runs";
+import { pointInPolygon, polygonBounds } from "./polygon-clip";
 import type { Vec2 } from "../types";
 import type { Primitive } from "./sheet";
 
@@ -35,4 +38,42 @@ export function liftTextOverColour(prims: Primitive[], from: number): void {
   prims.length = 0;
   for (const q of rest) prims.push(q);
   for (const q of covered) prims.push(q);
+}
+
+/**
+ * Place a row's numeric readouts around text already printed on the plan.
+ * Use paper millimetres for the search and model millimetres for the label
+ * index. Keep the requested point if no nearby position fits the host.
+ */
+export function overlayLabelWriter(prims: Primitive[], scale: number, window: { min: Vec2; max: Vec2 }) {
+  const taken = new PartLabelIndex(scale);
+  const box = (min: Vec2, max: Vec2) => ({
+    min: { x: min.x * scale, y: min.y * scale },
+    max: { x: max.x * scale, y: max.y * scale },
+  });
+  for (const p of prims) {
+    if (p.kind !== "text") continue;
+    const b = polygonBounds(estimatedTextBox(p));
+    if (b) taken.add(box(b.min, b.max));
+  }
+  return (label: Extract<Primitive, { kind: "text" }>, outline: readonly Vec2[]) => {
+    const bounds = polygonBounds(estimatedTextBox(label))!;
+    const step = label.size + 1;
+    const shifts = [0, 1, -1, 2, -2, 3, -3, 4, -4];
+    const move = (pt: Vec2, dy: number) => ({ x: pt.x, y: pt.y + dy });
+    for (const shift of shifts) {
+      const dy = shift * step;
+      const min = { x: bounds.min.x - 0.5, y: bounds.min.y + dy - 0.5 };
+      const max = { x: bounds.max.x + 0.5, y: bounds.max.y + dy + 0.5 };
+      if (taken.overlaps(box(min, max))) continue;
+      if (min.x < window.min.x || min.y < window.min.y || max.x > window.max.x || max.y > window.max.y) continue;
+      const at = move(label.at, dy);
+      if (!pointInPolygon(at, outline) || outline.some((p, i) => clipSegment(p, outline[(i + 1) % outline.length]!, min, max))) continue;
+      prims.push({ ...label, at });
+      taken.add(box(min, max));
+      return;
+    }
+    prims.push(label);
+    taken.add(box(bounds.min, bounds.max));
+  };
 }

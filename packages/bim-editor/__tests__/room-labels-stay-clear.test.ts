@@ -3,7 +3,7 @@
  *
  * Room names on the Showcase plans stay readable: no fixture symbol or duct prints over them.
  */
-import { buildViewScene, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, sheetProof, buildViewScene, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 
 type Of<K extends Primitive["kind"]> = Extract<Primitive, { kind: K }>;
@@ -95,6 +95,14 @@ describe("room names on the Showcase plans", () => {
       return primitives.slice(i + 1).some((q) => q.kind === "fill" && q.color !== undefined && contains(q.points, middle)) ? [p.text] : [];
     });
     expect(hidden).toEqual([]);
+  });
+
+  it("prints both the load density and the nearby flex size on M-302", () => {
+    const { primitives } = buildSheetSceneFor(model, "sheet-m302", { projectName: "Showcase" });
+    const labels = primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+    expect(labels).toEqual(expect.arrayContaining(['12"Ø FLEX', "53.3 Btu/h·ft²"]));
+    const proof = sheetProof(model, "sheet-m302", { projectName: "Showcase" });
+    expect(proof.findings.filter((finding) => finding.kind === "collision")).toEqual([]);
   });
 
   it("keeps the duct outlines under insulation the plan does not draw", () => {
