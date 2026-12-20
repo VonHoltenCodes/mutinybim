@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { referencePresetDisplay, resolveReferenceDisplay } from "@permitzip/bim-kernel";
 import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, referenceMayWinPick, referenceTone, sameReferenceTone, setReferencePlanFaces, toneMaterial } from "../src/reference-tone";
 import { ModelViewer3D } from "../src/viewer";
+import { ViewerPalette } from "../src/viewer-colors";
 
 const tone3d = (preset: Parameters<typeof referencePresetDisplay>[0], discipline: "architecture" | "mep" = "architecture") => referenceTone(resolveReferenceDisplay(referencePresetDisplay(preset), "3d", discipline));
 
@@ -157,6 +158,7 @@ function fakeModel(categoryIds: Record<string, number[]> = {}) {
     resetHighlight: async (ids?: number[]) => void calls.push(["resetHighlight", ids]),
     highlight: async (ids: number[] | undefined, m: { opacity: number; color: THREE.Color; customId?: string }) => void calls.push(["highlight", ids, { opacity: m.opacity, color: m.color.getHex(), customId: m.customId }]),
     setOpacity: async (ids: number[] | undefined, o: number) => void calls.push(["setOpacity", ids, o]),
+    getItemsGeometry: async () => [[{ transform: new THREE.Matrix4(), positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), indices: new Uint16Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]) }]],
     setVisible: async (ids: number[] | undefined, v: boolean) => void calls.push(["setVisible", ids, v]),
     resetVisible: async () => void calls.push(["resetVisible"]),
     getItemsOfCategories: async (res: RegExp[]) => {
@@ -192,7 +194,8 @@ function viewerWith(entries: Record<string, ReturnType<typeof fakeModel>["model"
     mode: "3d",
     referencesBoxCache: null,
     fragments: { update: async () => undefined },
-    palette: { pickHighlight: new THREE.Color(0xff0000) },
+    palette: new ViewerPalette(),
+    referencePickRoot: new THREE.Group(),
     refreshOrbitFallback: async () => undefined,
     camera: () => new THREE.PerspectiveCamera(),
     renderer: { domElement: {} },
@@ -240,13 +243,17 @@ describe("the viewer applies the tone to the linked model", () => {
     expect({ hex: base.color.getHex(), opacity: base.opacity, transparent: base.transparent }).toEqual({ hex: 0x8b2500, opacity: 1, transparent: false });
   });
 
-  it("selecting a linked element highlights it opaque on top, and the rest stays halftone", async () => {
+  it("selecting a linked element outlines it at full strength in its own colors, and the rest stays halftone", async () => {
     const { model, calls, base } = fakeModel();
     const viewer = viewerWith({ arch: model });
     await viewer.setReferenceTone("arch", tone3d("halftone"));
     calls.length = 0;
     await viewer.select({ source: "reference", referenceId: "arch", localId: 7, point: new THREE.Vector3() });
-    expect(calls).toEqual([["resetHighlight", undefined], ["highlight", [7], { opacity: 1, color: 0xff0000, customId: PICK_HIGHLIGHT_ID }]]);
+    expect(calls).toEqual([["resetHighlight", undefined], ["setOpacity", [7], 1]]);
+    const picked = (viewer as unknown as { referencePickRoot: THREE.Group }).referencePickRoot;
+    expect(picked.children).toHaveLength(1);
+    await viewer.select(null);
+    expect(picked.children).toHaveLength(0);
     expect(base.opacity).toBeCloseTo(0.7);
   });
 
