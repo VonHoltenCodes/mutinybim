@@ -28,8 +28,10 @@ describe('document tab bar', () => {
       { item: { kind: 'view' as const, id: 'v-l1' }, kindLabel: 'View', label: 'Level 1', title: 'Level 1' },
     ]
     const { rerender } = render(<DocumentTabBar tabs={tabs} active={tabs[0]!.item} onActivate={onActivate} onClose={onClose} />)
-    fireEvent.click(screen.getByRole('tab', { name: /Level 1/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^View.*Level 1/ }))
     expect(onActivate).toHaveBeenCalledWith(tabs[1]!.item)
+    expect(screen.getByRole('button', { name: /^Sheet/ })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'Switch document: M1.01, 2 open' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Close 3D model' })).not.toBeInTheDocument()
 
     rerender(<DocumentTabBar tabs={[tabs[0]!]} active={tabs[0]!.item} onActivate={onActivate} onClose={onClose} />)
