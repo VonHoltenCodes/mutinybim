@@ -48,7 +48,7 @@ export function ProjectBar({ children, status, actions }: { children: ReactNode;
   const actionId = useId()
   const [expanded, setExpanded] = useState(false)
   return (
-    <div className={cn(studio?.darkChrome && 'dark', 'flex min-w-0 shrink-0 items-start border-b border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text)')} style={studio?.headerVars}>
+    <header className={cn(studio?.darkChrome && 'dark', 'flex min-w-0 shrink-0 items-start border-b border-(--mutiny-border) bg-(--mutiny-panel) text-(--mutiny-text)')} style={studio?.headerVars}>
       <div className="flex h-12 w-16 shrink-0 items-center justify-center border-r max-sm:w-12"><Masthead /></div>
       <div className="min-w-0 flex-1">{children}</div>
       <div className="flex h-12 max-w-[36%] items-center gap-1 px-1 max-sm:max-w-none">
@@ -65,7 +65,7 @@ export function ProjectBar({ children, status, actions }: { children: ReactNode;
         </Button>
         <FocusButton />
       </div>
-    </div>
+    </header>
   )
 }
 
