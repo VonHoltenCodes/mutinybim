@@ -3,7 +3,7 @@
  *
  * Room names on the Showcase plans stay readable: no fixture symbol or duct prints over them.
  */
-import { buildViewScene, paperTextWidth, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
+import { buildViewScene, paperTextWidth, planAutoPartMarks, resolveViewElement, spaceLabelAnchor, spaceLabelAnchorInView, type Primitive, type Vec2, type ViewElement } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 
 type Of<K extends Primitive["kind"]> = Extract<Primitive, { kind: K }>;
@@ -68,6 +68,23 @@ describe("room names on the Showcase plans", () => {
     expect(marks.map((p) => p.text)).toEqual(expect.arrayContaining(["OA-1", "L-1"]));
     expect(masks.length).toBeGreaterThan(0);
     expect(marks.filter((p) => masks.some((f) => contains(f.points, { x: p.at.x, y: p.at.y - p.size / 2 }))).map((p) => p.text)).toEqual([]);
+  });
+
+  it("prints diffuser tags clear of the ducts above them, where they can be picked", () => {
+    const shown = model.elements["view-mech-l1"] as ViewElement;
+    const { scene, frame } = buildViewScene(model, shown.id);
+    const isTag = (text: string) => /^(SD|RG|EG)-\d$/.test(text);
+    const masks = scene.primitives.filter((p): p is Of<"fill"> => p.kind === "fill" && p.grey === 1);
+    const tags = scene.primitives.filter((p): p is Of<"text"> => p.kind === "text" && isTag(p.text));
+    expect(tags.length).toBeGreaterThan(0);
+    const covered = tags.filter((p) => {
+      const width = paperTextWidth(p.text, p.size);
+      return [-0.48, 0, 0.48].some((t) => masks.some((f) => contains(f.points, { x: p.at.x + width * t, y: p.at.y - p.size / 2 })));
+    });
+    expect(covered.map((p) => p.text)).toEqual([]);
+    const picks = planAutoPartMarks(model, shown, frame).filter((m) => isTag(m.text));
+    for (const p of tags)
+      expect(picks.some((m) => m.text === p.text && p.at.x > m.box.min.x && p.at.x < m.box.max.x && p.at.y > m.box.min.y && p.at.y <= m.box.max.y + 0.01)).toBe(true);
   });
 
   it("moves a name only when something covers it, and keeps it in the room", () => {

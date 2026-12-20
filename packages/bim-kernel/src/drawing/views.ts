@@ -93,7 +93,7 @@ import type { RunFitting } from "../routing/types";
 import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type TextDrawStyle } from "./runs";
 import { partClearances } from "../spatial";
 import { clearanceLabel } from "../part-model/clearance";
-import { flexPoints } from "../routing/flex";
+import { flexPlanPoints, flexPoints } from "../routing/flex";
 import { INSULATION_DASH, insulationSectionCuts } from "./insulation";
 import { insulationHiddenInView } from "../view-categories";
 import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across";
@@ -1255,7 +1255,8 @@ function drawPlan(
     others.push(x.el);
   }
   const own = levelElements(model, view);
-  if (automaticSpaceLabelsShown(view)) labelCoverIn(model, view, { own, others });
+  const cover = marksShown || automaticSpaceLabelsShown(view) ? labelCoverIn(model, view, { own, others }) : undefined;
+  const coveringRuns = marksShown ? cover?.coveringRuns() : undefined;
   const symScale = view.props?.symbolScale ?? 1;
   const deferredParts: { readonly el: PartInstance; readonly tone: Tone; readonly planSymbol: boolean | null; readonly detail: DetailLevel; readonly projectionPen: (pen: Pen) => Pen; readonly elementDash: readonly number[] | undefined }[] = [];
   const isBackgroundPart = (el: PartInstance, topZ: number | undefined, maxRunNear: number): boolean => {
@@ -1321,6 +1322,7 @@ function drawPlan(
           },
           circle: partCircle,
           takenBoxes: takenPartBoxes,
+          ...(coveringRuns ? { coveringRuns } : {}),
           skipClearances: true,
         },
       );
@@ -2276,6 +2278,8 @@ interface LabelCover {
   filled(room: ModelBox, area: ModelBox): ModelBox[];
   /** Where else not to print in `room`: open outlines, with space for each part's own mark, clearance labels, and the names of drawn rooms. */
   taken(room: ModelBox): ModelBox[];
+  /** Every double-line run that masks what is under it, or undefined when the plan has none. */
+  coveringRuns(): PartLabelIndex | undefined;
 }
 
 const labelCovers = new WeakMap<ModelState["elements"], WeakMap<ViewElement, LabelCover>>();
@@ -2294,7 +2298,7 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
   const marks = partMarksShown(view);
   const visibility = planVisibility(model, view, listed);
   const parts: PartInstance[] = [];
-  const runs: Array<{ el: LabelRun; width: number; bounds: ModelBox }> = [];
+  const runs: Array<{ el: LabelRun; path: readonly Vec2[]; width: number; bounds: ModelBox }> = [];
   const rooms: Array<Extract<BimElement, { kind: "room" }>> = [];
   for (const el of visibility.elements) {
     if (el.kind === "part") {
@@ -2303,7 +2307,8 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
       if (el.outline.length >= 3) rooms.push(el);
     } else if (runsMask && el.kind === "run_segment" && (el.size.shape === "rect" || el.size.shape === "round" || el.size.shape === "oval")) {
       const width = el.size.shape === "round" ? el.size.diameter : el.size.width;
-      runs.push({ el, width, bounds: grown(boundsOfPoints([el.start, el.end]), width / 2, width / 2) });
+      const path = el.flex ? flexPlanPoints(el) : [el.start, el.end];
+      runs.push({ el, path, width, bounds: grown(boundsOfPoints(path), width / 2, width / 2) });
     }
   }
 
@@ -2334,19 +2339,35 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
     return boxes;
   };
 
+  const boxesOf = ({ el, path, width }: (typeof runs)[number]): ModelBox[] => {
+    if (!shows(el)) return [];
+    const look = elementLook(model, view, el);
+    if (isSingleLineRun(el.domain, el.size, look.detailLevel ?? display.detail, look.singleLineBelowMm)) return [];
+    // Boxes along the run, so a diagonal one does not block its whole bounding box.
+    const boxes: ModelBox[] = [];
+    for (let k = 1; k < path.length; k++) {
+      const from = path[k - 1]!;
+      const along = sub(path[k]!, from);
+      const pieces = Math.max(1, Math.min(200, Math.ceil(length(along) / width)));
+      for (let i = 0; i <= pieces; i++) boxes.push(grown(boundsOfPoints([add(from, scale(along, i / pieces))]), width / 2, width / 2));
+    }
+    return boxes;
+  };
+  let covering: PartLabelIndex | null | undefined;
+
   const cover: LabelCover = {
     anchors: new Map(),
+    coveringRuns: () => {
+      if (covering === undefined) {
+        const boxes = runs.flatMap(boxesOf);
+        covering = boxes.length > 0 ? new PartLabelIndex(paperScale) : null;
+        for (const b of boxes) covering?.add(b);
+      }
+      return covering ?? undefined;
+    },
     filled: (room, area) => {
       const boxes = partsIn(room).flatMap(fillsOf);
-      for (const { el, width, bounds } of runs) {
-        if (!boxesMeet(bounds, area) || !shows(el)) continue;
-        const look = elementLook(model, view, el);
-        if (isSingleLineRun(el.domain, el.size, look.detailLevel ?? display.detail, look.singleLineBelowMm)) continue;
-        // Boxes along the run, so a diagonal one does not block its whole bounding box.
-        const along = sub(el.end, el.start);
-        const pieces = Math.max(1, Math.min(200, Math.ceil(length(along) / width)));
-        for (let i = 0; i <= pieces; i++) boxes.push(grown(boundsOfPoints([add(el.start, scale(along, i / pieces))]), width / 2, width / 2));
-      }
+      for (const run of runs) if (boxesMeet(run.bounds, area)) boxes.push(...boxesOf(run));
       return boxes.filter((b) => boxesMeet(b, area));
     },
     taken: (room) => {
@@ -4852,12 +4873,14 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
     }
   }
   // 2. Part marks SECOND (matches `drawView`'s `flushParts()`).
+  const coveringRuns = marksShown ? labelCoverIn(model, view).coveringRuns() : undefined;
   for (const dp of markParts) {
     drawPartSymbol(model, dp.el, noop, noop, dp.planSymbol, dp.detail, {
       scale: frame.scale,
       symbolScale: symScale,
       showMark: true,
       takenBoxes: taken,
+      ...(coveringRuns ? { coveringRuns } : {}),
       onMarkPlaced: (m) => {
         const at = toPaper(m.at);
         hits.push({

@@ -145,6 +145,8 @@ export interface DrawPartSymbolOptions {
   readonly circle?: (center: Vec2, radius: number, pen: Pen) => void;
   /** Occupied label/symbol boxes in model mm so auto-placed marks avoid colliding with symbols and each other. */
   readonly takenBoxes?: PartLabelStore;
+  /** Ducts and pipes that print over a mark: a mark takes a spot clear of them when it has one. */
+  readonly coveringRuns?: PartLabelIndex;
   /** Optional sink notified whenever an automatic part mark is placed (used for interactive mark picking/dragging). */
   readonly onMarkPlaced?: (mark: { readonly partId: string; readonly text: string; readonly at: Vec2; readonly sizeMm: number }) => void;
   /** Skip per-part clearance rendering when the caller batches and merges clearances across all visible parts. */
@@ -1529,6 +1531,7 @@ function placePartMark(
   taken: PartLabelStore | undefined,
   hasCenterText: boolean,
   markSizeMm = MARK_SIZE_MM,
+  coveringRuns?: PartLabelIndex,
 ): Vec2 {
   const textH = markSizeMm * viewScale;
   const textW = Math.max(textH * 0.75, mark.length * markSizeMm * 0.72 * viewScale);
@@ -1577,12 +1580,20 @@ function placePartMark(
     );
   }
   if (!taken) return candidates[0] ?? part.position;
+  let underRun: { readonly at: Vec2; readonly box: PartLabelBox } | undefined;
   for (const at of candidates) {
     const tb = worldTextBox(at, mark, markSizeMm, viewScale);
-    if (!overlapsLabelStore(taken, tb)) {
-      addLabelBox(taken, tb);
-      return at;
+    if (overlapsLabelStore(taken, tb)) continue;
+    if (coveringRuns?.overlaps(tb)) {
+      underRun ??= { at, box: tb };
+      continue;
     }
+    addLabelBox(taken, tb);
+    return at;
+  }
+  if (underRun) {
+    addLabelBox(taken, underRun.box);
+    return underRun.at;
   }
   const fallback = candidates[0] ?? part.position;
   addLabelBox(taken, worldTextBox(fallback, mark, markSizeMm, viewScale));
@@ -1776,7 +1787,7 @@ export function drawPartSymbol(
     const markStyle = resolveTextStyle(model, "part_mark");
     const markText = markStyle?.uppercase ? rawMark.toUpperCase() : rawMark;
     const markSize = markStyle?.textSizeMm ?? MARK_SIZE_MM;
-    const markAt = placePartMark(part, markText, symbolBox, viewScale, opts.takenBoxes, hasCenterText, markSize);
+    const markAt = placePartMark(part, markText, symbolBox, viewScale, opts.takenBoxes, hasCenterText, markSize, opts.coveringRuns);
     // Center the mark vertically on markAt (SVG/PDF text y is baseline).
     text(
       { x: markAt.x, y: markAt.y - markSize * 0.35 * viewScale },
