@@ -145,7 +145,7 @@ export interface DrawPartSymbolOptions {
   readonly circle?: (center: Vec2, radius: number, pen: Pen) => void;
   /** Occupied label/symbol boxes in model mm so auto-placed marks avoid colliding with symbols and each other. */
   readonly takenBoxes?: PartLabelStore;
-  /** Ducts and pipes that print over a mark: a mark takes a spot clear of them when it has one. */
+  /** Runs that print over a mark: a mark takes a spot clear of them when it has one. */
   readonly coveringRuns?: PartLabelIndex;
   /** Optional sink notified whenever an automatic part mark is placed (used for interactive mark picking/dragging). */
   readonly onMarkPlaced?: (mark: { readonly partId: string; readonly text: string; readonly at: Vec2; readonly sizeMm: number }) => void;
@@ -154,6 +154,8 @@ export interface DrawPartSymbolOptions {
 }
 
 export interface RunDrawOptions {
+  /** Where the plan prints its room names: a crowded size label steps further out before covering one. */
+  readonly roomNames?: PartLabelIndex;
   /** Resolved detail level for this run (category override ?? view detailLevel). */
   readonly detail?: DetailLevel;
   /** Runs narrower than this nominal width (mm) draw single-line; at or above draw double-line. */
@@ -670,7 +672,7 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
 
 function drawRunLabel(label: TextFn, base: Vec2, text: string, size: number, scale: number, opts?: RunDrawOptions, opposite?: Vec2): void {
   const place = (codes?: PartLabelIndex) => {
-    const spot = opts?.takenBoxes ? placeRunLabel(base, text, size, scale, opts.takenBoxes, opposite, opts.clipBounds, codes) : { at: base, size };
+    const spot = opts?.takenBoxes ? placeRunLabel(base, text, size, scale, opts.takenBoxes, opposite, opts.clipBounds, codes, opts.roomNames) : { at: base, size };
     label(spot.at, text, spot.size, "middle", { mask: true });
   };
   if (opts?.deferLabel) opts.deferLabel(place);
@@ -682,7 +684,7 @@ function runLabelHalfExtents(text: string, size: number, scaleMmPerPaperMm: numb
 }
 
 /** Place a run size/flex label avoiding existing marks and symbols in `taken`. */
-function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, opposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex): { at: Vec2; size: number } {
+function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, opposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex, names?: PartLabelIndex): { at: Vec2; size: number } {
   const { x: halfW, y: halfH } = runLabelHalfExtents(text, sizeMm, scaleMmPerPaperMm);
   const boxAt = (c: Vec2, k = 1): PartLabelBox => ({ min: { x: c.x - halfW * k, y: c.y - halfH * k }, max: { x: c.x + halfW * k, y: c.y + halfH * k } });
   const step = Math.max(halfH * 2.2, 4.0 * scaleMmPerPaperMm);
@@ -716,6 +718,17 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
     if (inside && !taken.overlaps(box) && !codes?.overlaps(box)) {
       taken.add(box);
       return { at: opposite, size: sizeMm };
+    }
+  }
+  // Crowded on both sides: rather than print across a room's name, go one step further out.
+  if (!fallback && names?.overlaps(boxAt(base))) {
+    for (const [dx, dy] of [[1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2], [1, 2], [-1, 2], [1, -2], [-1, -2]] as const) {
+      const c = { x: base.x + dx * halfW * 1.2, y: base.y + dy * step };
+      const box = boxAt(c);
+      if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
+      if (taken.overlaps(box) || codes?.overlaps(box)) continue;
+      taken.add(box);
+      return { at: c, size: sizeMm };
     }
   }
   // A large symbol may enclose every candidate. Keep the tag close to
@@ -1550,7 +1563,7 @@ function placePartMark(
   const nLen = Math.hypot(normal.x, normal.y) || 1;
   const nx = normal.x / nLen;
   const ny = normal.y / nLen;
-  for (const ring of [1, 2.1, 3.2]) {
+  for (const ring of coveringRuns ? [1, 2.1, 3.2, 4.5, 6] : [1, 2.1, 3.2]) {
     const dx = textW / 2 + gap * ring;
     const dy = textH / 2 + gap * ring;
     const roomSide: Vec2 = {
@@ -1847,12 +1860,18 @@ function wrapClearanceText(label: string, maxWorldW: number, fontMm: number, vie
   return lines;
 }
 
+/** Where else in its zone a clearance note may go, as fractions of the room around it: nearest the middle first. */
+const CLEARANCE_LABEL_SHIFTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0.5], [0, -0.5], [0.5, 0], [-0.5, 0], [0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1],
+];
+
 function drawClearanceLabel(
   label: string,
-  candidates: ReadonlyArray<{ readonly mid: Vec2; readonly w: number; readonly h: number }>,
+  candidates: ReadonlyArray<{ readonly mid: Vec2; readonly w: number; readonly h: number; readonly along?: Vec2 }>,
   text: TextFn,
   viewScale: number,
   takenBoxes?: PartLabelStore,
+  coveringRuns?: PartLabelIndex,
 ): void {
   const short = compactClearanceLabel(label);
   const textsToTry = short !== label ? [label, short] : [label];
@@ -1874,16 +1893,29 @@ function drawClearanceLabel(
       const totalH = (lines.length - 1) * stepWorld;
       const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), "");
       const baseBox = worldTextBox(cand.mid, longest, fontMm, viewScale);
-      const fullBox: PartLabelBox = {
-        min: { x: baseBox.min.x, y: cand.mid.y - (totalH + fontMm * viewScale) / 2 },
-        max: { x: baseBox.max.x, y: cand.mid.y + (totalH + fontMm * viewScale) / 2 },
-      };
+      const halfW = (baseBox.max.x - baseBox.min.x) / 2;
+      const halfH = (totalH + fontMm * viewScale) / 2;
+      const boxAt = (c: Vec2): PartLabelBox => ({ min: { x: c.x - halfW, y: c.y - halfH }, max: { x: c.x + halfW, y: c.y + halfH } });
       // Never draw clearance text over an existing equipment mark or symbol.
-      if (takenBoxes && overlapsLabelStore(takenBoxes, fullBox)) continue;
+      const clear = (c: Vec2) => !takenBoxes || !overlapsLabelStore(takenBoxes, boxAt(c));
+      let mid = cand.mid;
+      if (coveringRuns?.overlaps(boxAt(mid))) {
+        // A run prints over the middle of the zone: use another spot inside it when one is clear.
+        const u = cand.along ?? { x: 1, y: 0 };
+        const reachU = Math.max(0, cand.w * 0.47 - halfW);
+        const reachV = Math.max(0, cand.h * 0.45 - halfH);
+        const moved = CLEARANCE_LABEL_SHIFTS.map(([a, b]) => ({
+          x: cand.mid.x + u.x * a * reachU - u.y * b * reachV,
+          y: cand.mid.y + u.y * a * reachU + u.x * b * reachV,
+        })).find((c) => clear(c) && !coveringRuns.overlaps(boxAt(c)));
+        if (moved) mid = moved;
+      }
+      if (!clear(mid)) continue;
+      const fullBox = boxAt(mid);
 
       const baselineShift = fontMm * 0.35 * viewScale;
       for (let i = 0; i < lines.length; i++) {
-        const p: Vec2 = { x: cand.mid.x, y: cand.mid.y + totalH / 2 - i * stepWorld - baselineShift };
+        const p: Vec2 = { x: mid.x, y: mid.y + totalH / 2 - i * stepWorld - baselineShift };
         text(p, lines[i]!, fontMm, "middle");
       }
       addLabelBox(takenBoxes, fullBox);
@@ -1904,6 +1936,7 @@ export function drawPartClearancesBatch(
   zones: readonly BatchedClearanceZone[],
   viewScale = DEFAULT_SYMBOL_SCALE,
   takenBoxes?: PartLabelStore,
+  coveringRuns?: PartLabelIndex,
 ): void {
   if (zones.length === 0) return;
   const MERGE_TOL_MM = 50;
@@ -1979,7 +2012,7 @@ export function drawPartClearancesBatch(
         const zoneW = Math.max(1, Math.max(...xs) - Math.min(...xs));
         const zoneH = Math.max(1, Math.max(...ys) - Math.min(...ys));
         const mid: Vec2 = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
-        drawClearanceLabel(rep.label, [{ mid, w: zoneW, h: zoneH }], rep.zone.text, viewScale, takenBoxes);
+        drawClearanceLabel(rep.label, [{ mid, w: zoneW, h: zoneH }], rep.zone.text, viewScale, takenBoxes, coveringRuns);
         continue;
       }
 
@@ -2045,16 +2078,16 @@ export function drawPartClearancesBatch(
       }
       // Pick candidate interior positions inside the merged polygon's largest filled sub-rectangles
       // (never in the empty notch of an L-shaped merged clearance), largest first.
-      const labelCands: Array<{ readonly mid: Vec2; readonly w: number; readonly h: number; readonly area: number }> = [];
+      const labelCands: Array<{ readonly mid: Vec2; readonly w: number; readonly h: number; readonly area: number; readonly along: Vec2 }> = [];
       for (const b of cluster) {
         const w = Math.max(1, b.maxU - b.minU);
         const h = Math.max(1, b.maxV - b.minV);
         const cx = (b.minU + b.maxU) / 2;
         const cy = (b.minV + b.maxV) / 2;
-        labelCands.push({ mid: toWorld(cx, cy), w, h, area: w * h });
+        labelCands.push({ mid: toWorld(cx, cy), w, h, area: w * h, along: { x: cos, y: sin } });
       }
       labelCands.sort((a, b) => b.area - a.area);
-      drawClearanceLabel(rep.label, labelCands, rep.zone.text, viewScale, takenBoxes);
+      drawClearanceLabel(rep.label, labelCands, rep.zone.text, viewScale, takenBoxes, coveringRuns);
     }
   }
 }

@@ -5,6 +5,7 @@ import {
   bagMeasure,
   elementsOfKind,
   fittingBody,
+  liftTextOverColour,
   loadAnchorOf,
   peerReads,
   spaceOutlines,
@@ -706,6 +707,7 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
   if (segments.length === 0 && fittings.length === 0) return;
 
   const DUCT_INSET = 0.84;
+  const colourFrom = ctx.prims.length;
 
   if (hints.mode === "duct_velocity") {
     let maxVel = DUCT_HIGH_VELOCITY_FPM;
@@ -798,6 +800,9 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
       });
     }
 
+    // The size labels sitting on the ducts stay readable.
+    liftTextOverColour(ctx.prims, colourFrom);
+
     if (showLegend) {
       drawLegendCard(ctx, {
         title: "Duct Air Velocity",
@@ -888,6 +893,9 @@ function drawHvacPlanOver(ctx: ViewGraphicsContext, rawHints: unknown): void {
       .filter((r): r is SystemPressureReport => Boolean(r && r.calculable && r.requiredEspPa > 0))
       .sort((a, b) => b.requiredEspPa - a.requiredEspPa);
     const gov = reports[0] ?? null;
+    // The size labels sitting on the ducts stay readable.
+    liftTextOverColour(ctx.prims, colourFrom);
+
     if (showLegend) {
       drawLegendCard(ctx, {
         title: "Duct Critical Path",

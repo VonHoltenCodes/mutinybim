@@ -87,6 +87,16 @@ describe("room names on the Showcase plans", () => {
       expect(picks.some((m) => m.text === p.text && p.at.x > m.box.min.x && p.at.x < m.box.max.x && p.at.y > m.box.min.y && p.at.y <= m.box.max.y + 0.01)).toBe(true);
   });
 
+  it.each(["view-mech-l1-cooling", "view-mech-l1-critical", "view-mech-l1-velocity"])("%s keeps its words on top of its colours", (id) => {
+    const { primitives } = buildViewScene(model, id).scene;
+    const hidden = primitives.flatMap((p, i) => {
+      if (p.kind !== "text" || p.anchor !== "middle") return [];
+      const middle = { x: p.at.x, y: p.at.y - p.size / 2 };
+      return primitives.slice(i + 1).some((q) => q.kind === "fill" && q.color !== undefined && contains(q.points, middle)) ? [p.text] : [];
+    });
+    expect(hidden).toEqual([]);
+  });
+
   it("keeps the duct outlines under insulation the plan does not draw", () => {
     const { "east-bay-insulation": insulation, ...rest } = model.elements;
     expect(insulation?.kind).toBe("architecture.rafter_insulation");

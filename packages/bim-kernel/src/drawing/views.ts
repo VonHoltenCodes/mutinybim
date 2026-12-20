@@ -93,6 +93,7 @@ import type { RunFitting } from "../routing/types";
 import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type TextDrawStyle } from "./runs";
 import { partClearances } from "../spatial";
 import { clearanceLabel } from "../part-model/clearance";
+import { textUnderColour } from "./text-over-colour";
 import { flexPlanPoints, flexPoints } from "../routing/flex";
 import { INSULATION_DASH, insulationSectionCuts } from "./insulation";
 import { insulationHiddenInView } from "../view-categories";
@@ -248,8 +249,6 @@ interface Painter {
   dash: readonly number[] | undefined;
   /** Primitives intentionally drawn into the annotation margin past the model crop box (e.g. grid bubbles). */
   readonly unclipped?: Set<Primitive>;
-  /** Space names and numbers a plan has drawn, so colour laid over the rooms afterwards can go under them. */
-  readonly spaceLabels?: Set<Primitive>;
 }
 
 function painter(prims: Primitive[], fills: Primitive[], tags: TagPlacement[], frame: ViewFrame, view: ViewElement, crop: Rect, blocks: TextBlock[], unclipped?: Set<Primitive>): Painter {
@@ -274,7 +273,6 @@ function painter(prims: Primitive[], fills: Primitive[], tags: TagPlacement[], f
     scale: frame.scale,
     toPaper: (p) => modelToPaper(frame, p),
     blocks,
-    spaceLabels: new Set<Primitive>(),
     dash: undefined,
     ...(unclipped ? { unclipped } : {}),
   };
@@ -1233,7 +1231,7 @@ function drawPlan(
   const placeRunLabels: ((codes: PartLabelIndex) => void)[] = [];
   const pendingRunLabels: { at: Vec2; text: string; size: number; anchor: "start" | "middle" | "end"; tone: Tone; style?: TextDrawStyle }[] = [];
   const bodies: BimElement[] = [];
-  /** Where in `p.prims` the opening marks sit, so one under a duct can move beside it. */
+  /** Where in `p.prims` the opening marks sit, so one under a run can move beside it. */
   const openingMarks: number[] = [];
   const floor = viewFloor(model, view);
   const shownAs = organizationDisplay(model, view);
@@ -1257,6 +1255,7 @@ function drawPlan(
   const own = levelElements(model, view);
   const cover = marksShown || automaticSpaceLabelsShown(view) ? labelCoverIn(model, view, { own, others }) : undefined;
   const coveringRuns = marksShown ? cover?.coveringRuns() : undefined;
+  const roomNames = runLabelsShown(view) ? cover?.names() : undefined;
   const symScale = view.props?.symbolScale ?? 1;
   const deferredParts: { readonly el: PartInstance; readonly tone: Tone; readonly planSymbol: boolean | null; readonly detail: DetailLevel; readonly projectionPen: (pen: Pen) => Pen; readonly elementDash: readonly number[] | undefined }[] = [];
   const isBackgroundPart = (el: PartInstance, topZ: number | undefined, maxRunNear: number): boolean => {
@@ -1336,7 +1335,7 @@ function drawPlan(
         batchedClearances.push({ name: clearanceLabel(z), corners: z.corners, line: clearanceLine, text: clearanceText });
       }
     }
-    if (batchedClearances.length > 0) drawPartClearancesBatch(batchedClearances, frame.scale, takenPartBoxes);
+    if (batchedClearances.length > 0) drawPartClearancesBatch(batchedClearances, frame.scale, takenPartBoxes, coveringRuns);
     return startIdx;
   };
   const flushParts = (): number => drawPartList(deferredParts);
@@ -1474,12 +1473,10 @@ function drawPlan(
           const lines = [el.name.trim(), el.number.trim()].filter((s) => s !== "").map(fmt);
           const center = centroidOf(el.outline);
           const stepWorld = (sz + 1.2) * p.scale;
-          const from = p.prims.length;
           lines.forEach((line, i) => {
             const dy = ((lines.length - 1) / 2 - i) * stepWorld;
             textIn(p, { x: center.x, y: center.y + dy }, line, sz, "middle", tone, styleObj);
           });
-          for (let i = from; i < p.prims.length; i++) p.spaceLabels?.add(p.prims[i]!);
         }
         break;
       }
@@ -1617,6 +1614,7 @@ function drawPlan(
           ...(runLabelText ? { labelText: runLabelText } : {}),
           showInsulation: !runInsulationHidden(view),
           deferLabel: (place) => placeRunLabels.push(place),
+          ...(roomNames ? { roomNames } : {}),
           takenBoxes: takenPartBoxes,
           symbolScale: symScale,
         });
@@ -1653,7 +1651,7 @@ function drawPlan(
         break;
       default:
         // Nothing draws for this kind (insulation between rafters), so in a line drawing it must not hide
-        // what does: ducts below it lost their outlines. A shaded plan still paints its faces.
+        // what does: runs below it lost their outlines. A shaded plan still paints its faces.
         if (body && !fillsFaces(display.style)) bodies.pop();
         break;
     }
@@ -1982,10 +1980,9 @@ function drawPlanConnections(
   drawViewGraphics({ model, view, shown: shownParts, toPaper: p.toPaper, scale: p.scale, detail: display.detail, window, prims: underPrims }, "under_parts");
   if (underPrims.length > 0) {
     let insertAt = firstPartIdx >= 0 ? firstPartIdx : p.prims.length;
-    // Zone colours fill whole rooms: a name they would paint over prints on top of them instead.
-    const fills = underPrims.flatMap((q) => (q.kind === "fill" ? [q.points] : []));
-    const covered = new Set<Primitive>();
-    if (fills.length > 0) for (const t of p.spaceLabels ?? []) if (t.kind === "text" && fills.some((points) => pointInPoly2D(t.at, points))) covered.add(t);
+    // Colour goes under words: text a zone or run colour would paint over prints on top of it instead,
+    // unless an opaque mask already hides that text.
+    const covered = textUnderColour(p.prims, insertAt, underPrims);
     if (covered.size > 0) {
       const before = p.prims.slice(0, insertAt).filter((q) => !covered.has(q));
       const rest = p.prims.slice(insertAt).filter((q) => !covered.has(q));
@@ -2261,7 +2258,7 @@ const grown = (b: ModelBox, x: number, y: number): ModelBox => ({ min: { x: b.mi
 
 const boxesMeet = (a: ModelBox, b: ModelBox) => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y;
 
-/** An opening's mark, moved just past a duct that runs through the opening and would print over it. Paper mm. */
+/** An opening's mark, moved just past a run that runs through the opening and would print over it. Paper mm. */
 function markBesideMasks(mark: Extract<Primitive, { kind: "text" }>, masks: readonly ModelBox[]): Primitive {
   const halfW = paperTextWidth(mark.text, mark.size) / 2 + 0.5;
   const boxAt = (x: number): ModelBox => ({ min: { x: x - halfW, y: mark.at.y - mark.size }, max: { x: x + halfW, y: mark.at.y + 0.3 } });
@@ -2282,6 +2279,8 @@ interface LabelCover {
   filled(room: ModelBox, area: ModelBox): ModelBox[];
   /** Where else not to print in `room`: open outlines, with space for each part's own mark, clearance labels, and the names of drawn rooms. */
   taken(room: ModelBox): ModelBox[];
+  /** Where the plan prints its spaces' names and numbers, or undefined when it prints none. */
+  names(): PartLabelIndex | undefined;
   /** Every double-line run that masks what is under it, or undefined when the plan has none. */
   coveringRuns(): PartLabelIndex | undefined;
 }
@@ -2358,9 +2357,27 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
     return boxes;
   };
   let covering: PartLabelIndex | null | undefined;
+  let names: PartLabelIndex | null | undefined;
 
   const cover: LabelCover = {
     anchors: new Map(),
+    names: () => {
+      if (names === undefined) {
+        names = null;
+        const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
+        for (const space of level && automaticSpaceLabelsShown(view) ? spacesOnLevel(model.elements, level.id) : []) {
+          if (leftOutOfDisciplineView(view, space) || !shows(space)) continue;
+          const anchor = spaceLabelAnchorInView(model, view, space);
+          if (!anchor) continue;
+          names ??= new PartLabelIndex(paperScale);
+          for (const { text, at, sizeMm } of spaceLabelLines(model, space, anchor, paperScale)) {
+            const halfW = (paperTextWidth(text, sizeMm) / 2) * paperScale;
+            names.add({ min: { x: at.x - halfW, y: at.y }, max: { x: at.x + halfW, y: at.y + sizeMm * paperScale } });
+          }
+        }
+      }
+      return names ?? undefined;
+    },
     coveringRuns: () => {
       if (covering === undefined) {
         const boxes = runs.flatMap(boxesOf);
@@ -2406,7 +2423,7 @@ const LABEL_STEPS: ReadonlyArray<Vec2> = (() => {
 
 /**
  * Where a plan view prints a space's label: the middle of the space, or the
- * nearest clear spot in it when a filled fixture symbol or a double-line duct
+ * nearest clear spot in it when a filled symbol or a double-line run
  * would cover the words. Those draw after labels, so a light at the middle of a
  * room hid its name. With no clear spot, the one covered least.
  */
@@ -2513,11 +2530,9 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
     const styleObj = rs
       ? { bold: rs.bold, italic: rs.italic, fontFamily: rs.fontFamily, mask: rs.mask ?? true, color: rs.color }
       : { mask: true };
-    const from = p.prims.length;
     for (const line of positioned) {
       textIn(p, line.at, line.text, line.sizeMm, "middle", spaceTone, styleObj);
     }
-    for (let i = from; i < p.prims.length; i++) p.spaceLabels?.add(p.prims[i]!);
   }
 }
 
@@ -4843,6 +4858,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
     });
   };
   // 1. Run labels FIRST (matches `drawView`'s exact `taken` order: runs populate `takenPartBoxes` before `flushParts()`).
+  const roomNames = runsLabeled ? labelCoverIn(model, view).names() : undefined;
   if (runsLabeled) {
     for (const el of candidates) {
       if (el.kind !== "run_segment" || taggedHere.has(el.id) || leftOutOfDisciplineView(view, el)) continue;
@@ -4870,6 +4886,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
           takenBoxes: taken,
+          ...(roomNames ? { roomNames } : {}),
           clipBounds: { min: p.min, max: p.max },
           symbolScale: symScale,
         },
